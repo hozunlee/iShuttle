@@ -171,6 +171,10 @@ def predict(cam, frames, hit, foot, wrist, w, h):
         ).x
         v = a[:3]
         start = [a[3], initial[1], a[4]]
+    # A late first sighting leaves height and distance ambiguous. A fitted
+    # launch at the allowed height limit also indicates an unstable solution.
+    if times[ok][0] > 0.20 or not 2.051 < start[2] < 3.449:
+        return
     if np.ptp(obs[ok, 1]) < h * 0.065 or ok.sum() < max(5, len(seq) * 0.35):
         return
     ts = np.arange(0, 3.51, 0.025)

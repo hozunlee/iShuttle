@@ -79,3 +79,11 @@ def test_ignore_return_player_during_early_tracking(monkeypatch):
     monkeypatch.setattr(analysis, "outside_player", f)
     analysis.shots([(0, None, k)], [(0, [(185, 121)])], None, 960, 540, 1, 1)
     assert any(call.args[1] is k for call in f.call_args_list)
+
+
+def test_missing_initial_flight_must_not_get_a_grade():
+    cam = Camera(960, 540, [[0.303, 0.58], [0.705, 0.58], [0.5, 0.405], [0.5, 0.66]])
+    ts = np.arange(7, 20) / 30
+    pixels = cam.project(flight([0, 26, 18], ts, [0, -4.75, 2.65]))
+    frames = [(t, [p]) for t, p in zip(ts, pixels)]
+    assert predict(cam, frames, 0, [0, -5], [cam.cx, 300], 960, 540) is None
