@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ko">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>iShuttle · 하이클리어 분석</title>
+  <link rel="stylesheet" href="/ui/style.css" />
+  <header>
+    <nav>
+      <strong class="logo"
+        ><svg width="33" height="33" viewBox="0 0 36 36" fill="currentColor">
+          <g transform="rotate(42 18 18)">
+            <path
+              d="M6 4 Q8 1 11 3L15 21H12ZM13 3Q18 0 23 3L19.5 21H16.5ZM25 3Q28 1 30 4L24 21H21ZM12 23H24V25H12ZM12 27H24C23 35 13 35 12 27"
+            />
+          </g></svg
+        >iShuttle</strong
+      >
+      <span class="divider"></span><span class="navtitle">클리어 분석실</span>
+      <span class="grow"></span><span class="local" id="device">로컬 분석</span>
+      <button class="primary" id="upload"><b>＋</b> 영상 불러오기</button>
+      <input
+        hidden
+        id="file"
+        type="file"
+        accept=".mp4,.mov,video/mp4,video/quicktime"
+      />
+    </nav>
+  </header>
+  <main>
+    <div class="heading">
+      <div>
+        <h1>하이클리어 분석</h1>
+        <div class="sub">
+          <span id="badge">예시</span
+          ><span id="name">코트 후면 · 단식 경기</span
+          ><span id="summary"></span>
+        </div>
+      </div>
+      <button id="recalibrate" hidden>기준점 다시 맞추기</button>
+      <button id="help">ⓘ　분석 기준</button>
+    </div>
+    <section class="stage">
+      <div class="viewer panel">
+        <div class="panelhead">
+          <h2><i class="cube">◇</i> Reality View</h2>
+          <div class="switch">
+            <button data-view="1.05" class="active">입체</button
+            ><button data-view="0">후면</button
+            ><button data-view="1.57">측면</button>
+          </div>
+        </div>
+        <div class="court">
+          <canvas id="court" aria-label="드래그로 회전하는 3D 코트"></canvas>
+          <div class="legend"><span>초반 추정</span><span>예상 경로</span></div>
+          <span class="rotate">↔ 드래그로 회전</span>
+        </div>
+        <div id="controls">
+          <button id="play" aria-label="재생">▶</button>
+          <span id="clock"></span
+          ><input
+            type="range"
+            id="scrub"
+            step=".01"
+            aria-label="타구 구간 탐색"
+          />
+          <button id="speed">0.5×</button>
+          <button id="impact">타점 보기</button>
+        </div>
+      </div>
+      <div class="panel original">
+        <div class="panelhead">
+          <h2>원본 영상</h2>
+          <button id="bones" aria-pressed="true">골격 표시</button>
+        </div>
+        <div class="movie">
+          <video id="video" playsinline muted preload="auto"></video
+          ><canvas id="overlay"></canvas>
+        </div>
+        <div class="numbers" id="numbers"></div>
+        <div class="phase">
+          <button data-at="-.27">준비</button
+          ><button data-at="0">타점 추정</button
+          ><button data-at=".27">팔로스루</button>
+        </div>
+      </div>
+    </section>
+    <section id="result" class="panel"></section>
+    <section id="list">
+      <div class="panelhead">
+        <h2>타구별 리플레이 <span id="count"></span></h2>
+        <button id="best">베스트 타구 보기</button>
+      </div>
+      <div id="strip"></div>
+    </section>
+    <footer>
+      iShuttle
+      <span
+        >후면 단일 카메라 기반 추정치입니다. 실제 착지 판정과 다를 수
+        있습니다.</span
+      >
+    </footer>
+  </main>
+  <dialog id="guide">
+    <h2>분석 기준</h2>
+    <p>
+      카메라를 코트 중앙 뒤에 고정하세요. 네트 기둥 양쪽 밑과 내 쪽 앞 서비스선,
+      발과 라켓 위 공간이 보여야 합니다. 한 사람이 같은 자리에서 클리어를
+      반복하는 30초 난타를 권합니다.
+    </p>
+    <p>
+      손목이 어깨보다 높이 올라간 순간을 타점 후보로 고릅니다. 준비 동작이나
+      스매시가 포함될 수 있습니다. 팔꿈치는 화면에 투영된 각도이고, 손목 높이는
+      어깨에서 손목까지의 수직 거리를 몸통 길이로 나눈 값입니다. 노란 잔상은
+      손목 이동입니다. 손목 회전과 부상 위험은 판정하지 않습니다. 코트의 흰색
+      골격은 타점 전후 약 0.55초 동안의 자세를 추정합니다. 구간 밖에서는 가장
+      가까운 자세를 유지하며, 골격이 없으면 위치만 표시합니다.
+    </p>
+    <p>
+      초반 최대 0.65초의 밝은 이동점에 물리 모델을 맞춥니다. 상대가 치지 않았을
+      때의 경로를 예측하며, 셔틀 추적이 불충분하면 채점을 보류합니다.
+    </p>
+    <p>
+      코트 절반 이상 깊이에서 최고점 4.5m 이상은 하이클리어, 3.9m 이하는 드리븐
+      클리어로 가정합니다. 예상 높이와 깊이에 각각 50점씩 배점합니다. 복식
+      외곽선을 넘는 예상 타구는 깊이 0점입니다. 수치와 분류는 실험용입니다.
+    </p>
+    <form method="dialog"><button class="primary">닫기</button></form>
+  </dialog>
+  <dialog id="setup">
+    <h2>촬영 위치 맞추기</h2>
+    <p>
+      점을 끌어 양쪽 기둥의 바닥 ① ②, 네트 윗선 ③, 내 쪽 앞 서비스선 ④에
+      맞추세요.
+    </p>
+    <div class="movie">
+      <video id="preview" muted playsinline></video><canvas id="marks"></canvas>
+    </div>
+    <div class="formrow">
+      <label
+        >분석할 선수
+        <select id="lane">
+          <option value="solo">앞에 혼자</option>
+          <option value="left">화면 왼쪽</option>
+          <option value="right">화면 오른쪽</option>
+        </select></label
+      >
+      <label
+        >라켓 손
+        <select id="hand">
+          <option value="1">오른손</option>
+          <option value="0">왼손</option>
+        </select></label
+      >
+    </div>
+    <p>MP4 · MOV / 최대 60초, 600MB. 서버가 실행 중인 컴퓨터에만 저장됩니다.</p>
+    <div class="actions">
+      <button id="cancel">취소</button
+      ><button class="primary" id="go">타구 분석하기 →</button>
+    </div>
+  </dialog>
+  <dialog id="busy">
+    <h2 id="task"></h2>
+    <progress max="100"></progress>
+    <p id="message"></p>
+    <button hidden id="dismiss">닫기</button>
+  </dialog>
+  <script src="/ui/court.js"></script>
+  <script src="/ui/app.js"></script>
+</html>
