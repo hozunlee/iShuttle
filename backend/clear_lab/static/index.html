@@ -117,7 +117,8 @@
     </p>
     <p>
       초반 최대 0.65초의 밝은 이동점에 물리 모델을 맞춥니다. 상대가 치지 않았을
-      때의 경로를 예측하며, 셔틀 추적이 불충분하면 채점을 보류합니다.
+      때의 경로를 예측하며, 타점 직후 0.2초 안에 셔틀을 못 찾거나 추정이
+      불안정하면 채점을 보류합니다.
     </p>
     <p>
       코트 절반 이상 깊이에서 최고점 4.5m 이상은 하이클리어, 3.9m 이하는 드리븐
@@ -165,5 +166,6 @@
     <button hidden id="dismiss">닫기</button>
   </dialog>
   <script src="/ui/court.js"></script>
+  <script src="/ui/reel.js"></script>
   <script src="/ui/app.js"></script>
 </html>

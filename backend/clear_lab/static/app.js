@@ -257,7 +257,7 @@ function insight(s) {
     );
   }
   if (!s.flight)
-    return "셔틀을 충분히 추적하지 못했습니다. 준비와 타점에서 손목 높이를 비교해 보세요.";
+    return "초기 궤적이 불확실해 채점을 보류했습니다. 준비와 타점에서 손목 높이를 비교해 보세요.";
   const end = s.flight.path.at(-1);
   const hint =
     s.kind === "아웃 예상"
@@ -299,7 +299,7 @@ function choose(i) {
     (shot.flight && shot.kind !== "아웃 예상" ? " 추정" : "") +
     "</h2><p>" +
     insight(shot) +
-    '</p></div><div class="actions"><a id="clip"><button>구간 저장</button></a><button class="primary" id="reel">↓　세로 영상 만들기</button></div>';
+    '</p></div><div class="actions"><a id="clip"><button>구간 저장</button></a><button class="primary" id="reel">↓　릴스 MP4 만들기</button></div>';
   $("clip").href = "/clip/" + key + "/" + index;
   $("reel").onclick = exportReel;
   seek(shot.t);
@@ -506,52 +506,18 @@ async function exportReel() {
     for (let i = 0; i < count; i++) {
       if (i % 8 === 0)
         progress(
-          "세로 영상 편집 중",
+          "릴스 편집 중",
           "원본과 3D 코트를 0.5배속으로 합칩니다.",
           (90 * i) / count,
         );
       const rel = shot.start + i / 48 - shot.t;
-      c.fillStyle = "#112d32";
-      c.fillRect(0, 0, 720, 876);
-      c.fillStyle = "#92f8d2";
-      c.font = "bold 26px sans-serif";
-      c.fillText(
-        "iShuttle   /   REALITY VIEW                                  #" +
-          num(index),
-        32,
-        51,
-      );
-      c.save();
-      c.translate(0, 80);
-      drawCourt(c, 720, 532, shot, rel, yaw + 0.34 * (i / count - 0.5));
-      c.restore();
-      c.fillStyle = "#fff";
-      c.font = "bold 44px sans-serif";
-      c.fillText(
-        shot.kind + (shot.flight ? " 추정 · " + shot.score + "점" : ""),
-        32,
-        688,
-      );
-      c.font = "28px sans-serif";
-      c.fillText(
-        "팔꿈치 " +
-          (shot.angle == null ? "—" : shot.angle + "°") +
-          "    손목 높이 " +
-          shot.lift +
-          "배    몸통 " +
-          shot.lean +
-          "°",
-        32,
-        751,
-      );
-      c.fillStyle = "#a3c2bf";
-      c.font = "23px sans-serif";
-      c.fillText(
-        shot.flight
-          ? "노란색은 초반 추정, 주황색은 예상 경로입니다."
-          : "궤적 추적 부족으로 점수를 보류했습니다.",
-        32,
-        819,
+      drawReel(
+        c,
+        shot,
+        index,
+        rel,
+        i / (count - 1),
+        yaw + 0.34 * (i / count - 0.5),
       );
       images.push(
         await new Promise((resolve) =>
