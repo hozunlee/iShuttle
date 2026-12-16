@@ -17,9 +17,10 @@
 
 ## 지도
 
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 분석 조건을 추가·변경·폐기할 때마다 이 문서를 같은 커밋에서 반드시 갱신한다. 단위·근거·적용 범위·보류 조건·회귀 검증을 기록한다.
+- `docs/ARCHITECTURE.md` — [분석 기준](docs/ARCHITECTURE.md). 분석 조건을 추가·변경·폐기할 때마다 이 문서를 같은 커밋에서 반드시 갱신한다. 단위·근거·적용 범위·보류 조건·회귀 검증을 기록한다.
 
 - `docs/WORKFLOW.md` — 새 작업 전 배분과 검증 절차를 확인한다.
+- `docs/DEVELOPMENT.md` — [개발 보고서](docs/DEVELOPMENT.md)에서 재현 명령과 실험 결과, 미검증 항목을 확인한다.
 - `docs/specs/TEMPLATE.md` — 명세와 티켓을 만들 때 형식을 확인한다.
 - `README.md` — 설치와 로컬 실행 절차를 확인한다.
 - `CLEAR-PLAN.md` — 하이클리어 측정 범위와 한계를 읽는다.
