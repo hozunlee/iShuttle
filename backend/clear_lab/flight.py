@@ -194,3 +194,179 @@ def predict(cam, frames, hit, foot, wrist, w, h):
         "peak": round(float(xyz[:, 2].max()), 2),
         "duration": round(float(ts[i]), 3),
     }
+
+
+def baselines(w, h, corners):
+    points = np.array(corners)
+    if points[1, 0] <= points[0, 0] or points[2, 1] <= points[0, 1]:
+        raise ValueError("먼 쪽부터 왼쪽, 오른쪽 순으로 코트 모서리를 맞추세요.")
+    cam = Camera.__new__(Camera)
+    cam.cx, cam.cy = points[:, 0].mean(), h / 2
+    world = np.array(
+        [[-3.05, 6.7, 0], [3.05, 6.7, 0], [-3.05, -6.7, 0], [3.05, -6.7, 0]]
+    )
+
+    def residual(a):
+        cam.f, cam.dist, cam.height, cam.pitch = a
+        return (cam.project(world) - points).ravel()
+
+    fit = least_squares(
+        residual,
+        [w, 15, 5, 0.28],
+        bounds=([w * 0.38, 6.8, 0.4, -0.3], [w * 3, 45, 20, 1.1]),
+    )
+    if np.max(np.abs(residual(fit.x))) > h * 0.022:
+        raise ValueError("후면 중앙에서 촬영한 코트의 네 모서리를 확인해 주세요.")
+    return cam
+
+
+def target_angle(start, speed, target):
+    """고정 초속, 목표의 엔드라인까지 도달하는 높은 해. 바람과 회전 제외."""
+    distance = math.hypot(target - start[0], 6.7 - start[1])
+    angles = np.arange(12, 76, 0.25)
+    v = speed * np.stack(
+        [np.cos(np.radians(angles)), np.sin(np.radians(angles))], axis=1
+    )
+    pos = np.tile([0.0, start[2]], (len(angles), 1))
+    ranges = np.zeros(len(angles))
+    net = np.zeros(len(angles))
+    net_at = -start[1] * distance / (6.7 - start[1])
+    dt = 0.005
+
+    def acc(u):
+        return -0.205 * np.linalg.norm(u, axis=1)[:, None] * u - [0, 9.81]
+
+    for _ in range(850):
+        mid = v + acc(v) * (0.5 * dt)
+        prev = pos
+        pos = pos + mid * dt
+        v += acc(mid) * dt
+        cross = (prev[:, 1] > 0) & (pos[:, 1] <= 0)
+        ranges[cross] = prev[cross, 0] - mid[cross, 0] * prev[cross, 1] / mid[cross, 1]
+        over = (prev[:, 0] <= net_at) & (pos[:, 0] >= net_at)
+        net[over] = (
+            prev[over, 1] + (net_at - prev[over, 0]) * mid[over, 1] / mid[over, 0]
+        )
+        if ranges.min() > 0:
+            break
+    feasible = np.where((ranges >= distance) & (net > 1.55))[0]
+    if (
+        len(feasible)
+        and feasible[-1] < len(angles) - 1
+        and ranges[feasible[-1] + 1] < distance
+    ):
+        j = feasible[-1]
+        fraction = (ranges[j] - distance) / (ranges[j] - ranges[j + 1])
+        return float(angles[j] + fraction * (angles[j + 1] - angles[j]))
+
+
+def reversal(track, fps):
+    # A return changes the direction of travel near the far player.
+    valid = np.where(np.isfinite(track[:, 0]))[0]
+    if len(valid) < 9:
+        return
+    for j in valid:
+        if j < fps * 0.48:
+            continue
+        before = valid[(valid < j) & (valid >= j - 8)]
+        after = valid[(valid > j) & (valid <= j + 8)]
+        if len(before) < 3 or len(after) < 3:
+            continue
+        a = (track[j] - track[before[0]]) / (j - before[0])
+        b = (track[after[-1]] - track[j]) / (after[-1] - j)
+        if a[1] < 2 or np.linalg.norm(a - b) < 5:
+            continue
+        if (
+            b[1] < -1
+            or (b[1] - a[1] > 6 and a[1] > 4 and abs(a[0] - b[0]) > 1.5)
+            or (a[0] * b[0] < 0 and abs(a[0] - b[0]) > 4)
+        ):
+            return int(j)
+
+
+def reconstruct(cam, track, fps, foot, opponent, w=960, h=540):
+    idx = np.where(np.isfinite(track[:, 0]))[0]
+    if len(idx) < 9 or idx[0] > fps * 0.21 or foot is None or foot[1] > -0.5:
+        return
+    turn = reversal(track, fps)
+    if turn:
+        idx = idx[idx <= turn]
+    if len(idx) < 9 or idx[-1] < fps * 0.48:
+        return
+    times = idx / fps
+    obs = track[idx]
+    # Anchor the return only to an independently seen far player.
+    if turn and opponent:
+        expected = cam.project([opponent[0], opponent[1], 2.1])
+        if np.linalg.norm(expected - obs[-1]) > w * 0.13:
+            return
+    x, y = foot
+
+    def error(a):
+        xyz = flight(a[:3], times, a[3:])
+        prior = [(a[3] - x) * 5, (a[4] - y) * 10, (a[5] - 2.65) * 9]
+        if turn and opponent:
+            prior.extend(
+                [(xyz[-1, 1] - opponent[1]) * 15, (xyz[-1, 0] - opponent[0]) * 5]
+            )
+        return np.r_[(cam.project(xyz) - obs).ravel(), prior]
+
+    a = least_squares(
+        error,
+        [0, 30, 15, x, y, 2.65],
+        bounds=(
+            [-24, 7, -2, x - 1.55, y - 1, 2.0],
+            [24, 70, 45, x + 1.55, y + 1, 3.55],
+        ),
+        loss="soft_l1",
+        f_scale=5,
+        max_nfev=26,
+    ).x
+    v = a[:3]
+    start = a[3:]
+    ok = np.linalg.norm(cam.project(flight(v, times, start)) - obs, axis=1) < w * 0.013
+    if (
+        ok.sum() < max(8, len(idx) * 0.68)
+        or times[ok][0] > 0.21
+        or times[ok][-1] < 0.48
+        or np.ptp(obs[ok, 1]) < h * 0.07
+    ):
+        return
+    ts = np.arange(0, 4.01, 0.025)
+    path = flight(v, ts, start)
+    if turn:
+        end = round(turn / fps / 0.025)
+        if not (
+            opponent
+            and 0.55 < path[end, 2] < 3.7
+            and abs(path[end, 1] - opponent[1]) < 1.45
+        ):
+            return
+    else:
+        ground = np.where(path[:, 2] <= 0)[0]
+        if not len(ground):
+            return
+        end = ground[0]
+        if not -0.09 <= ts[end] - times[ok][-1] <= 0.22:
+            return
+        path[end, 2] = 0
+    path = path[: end + 1]
+    peak = float(path[:, 2].max())
+    if (
+        not 0 < path[-1, 1] < 9
+        or abs(path[-1, 0]) > 4.5
+        or peak > 12
+        or start[2] <= 2.01
+        or start[2] >= 3.54
+    ):
+        return
+    return {
+        "path": path.round(3).tolist(),
+        "observed": round(float(times[ok][-1]), 3),
+        "dots": np.round(np.c_[times[ok], obs[ok] / [w, h]], 4).tolist(),
+        "peak": round(peak, 2),
+        "duration": round(float(ts[end]), 3),
+        "returned": bool(turn),
+        "launch": round(math.degrees(math.atan2(v[2], math.hypot(*v[:2]))), 1),
+        "speed": round(float(np.linalg.norm(v)), 2),
+    }
