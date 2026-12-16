@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from pipeline.editor import _cut_clip
 
 from .analysis import analyze
+from .court import calibrate
 
 root = Path(__file__).parent
 media = Path("output/clear")
@@ -93,7 +94,7 @@ def upload(file: UploadFile):
         ]
         subprocess.run(cmd, check=True, timeout=180, capture_output=True)
         jobs[key] = {"state": "ready"}
-        return {"key": key}
+        return {"key": key, "corners": calibrate(folder / "source.mp4")}
     except FileNotFoundError:
         raise HTTPException(500, "FFmpeg 설치와 PATH를 확인하세요.")
     except subprocess.SubprocessError:
@@ -106,6 +107,8 @@ class Config(BaseModel):
     marks: list[tuple[float, float]] = Field(min_length=4, max_length=4)
     lane: Literal["solo", "left", "right"]
     side: Literal[0, 1]
+    corners: bool = False
+    target: float = Field(default=0, ge=-2.59, le=2.59)
 
 
 def run(key, path, config):
@@ -118,6 +121,8 @@ def run(key, path, config):
                 config.lane,
                 config.side,
                 lambda p: job.update(progress=p),
+                config.corners,
+                config.target,
             )
             job.update(state="done", result=result)
     except Exception as exc:
@@ -147,13 +152,15 @@ def status(key: str):
     return jobs[key]
 
 
-def selected(key, index):
+def selected(key, index, reel_only=False):
     path = source(key)
     data = (
         json.loads((root / "sample.json").read_text())
         if key == "demo"
         else jobs[key].get("result", {})
     )
+    if reel_only and index != data.get("reel"):
+        raise HTTPException(409, "선정된 타구만 편집할 수 있습니다.")
     items = data.get("shots", [])
     if not 0 <= index < len(items):
         raise HTTPException(404)
@@ -180,7 +187,7 @@ def clip(key: str, index: int):
 
 @app.post("/reel/{key}/{index}")
 async def reel(key: str, index: int, request: Request):
-    path, shot = selected(key, index)
+    path, shot = selected(key, index, True)
     # Browser renders a fixed-rate JPEG sequence with local Korean fonts.
     if request.headers.get("content-type") != "application/octet-stream":
         raise HTTPException(415)

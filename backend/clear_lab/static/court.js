@@ -22,18 +22,40 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
       ? shot.flight
       : null;
   const path = fl ? fl.path : [];
+  const returned = !!fl && fl.returned === true;
+  // movement: [[타점 대비 시각, 내 [x,y]|null, 상대 [x,y]|null], ...]
+  const moves = (Array.isArray(shot.movement) ? shot.movement : [])
+    .filter((m) => Array.isArray(m) && isFinite(m[0]))
+    .sort((a, b) => a[0] - b[0]);
+  const track = (k, fallback) => {
+    const s = moves.filter((m) => ok(m[k]));
+    if (!s.length) return ok(fallback) ? fallback : null;
+    const j = s.findIndex((m) => m[0] >= time);
+    if (j <= 0) return s[j < 0 ? s.length - 1 : 0][k];
+    const a = s[j - 1],
+      b = s[j],
+      u = (time - a[0]) / Math.max(0.001, b[0] - a[0]);
+    return [0, 1].map((i) => a[k][i] + (b[k][i] - a[k][i]) * u);
+  };
+  // 화면 맞춤은 전 구간 위치로 고정해 재생 중 확대·축소(펌핑)를 막는다.
+  const spots = [shot.foot, shot.opponent]
+    .concat(...moves.map((m) => [m[1], m[2]]))
+    .filter(ok)
+    .map((q) => [clamp(q[0], -HX - 1.2, HX + 1.2), clamp(q[1], -HY - 1.2, HY + 1.2)]);
   const players = [];
-  if (ok(shot.foot))
+  const me = track(1, shot.foot),
+    them = track(2, shot.opponent);
+  if (me)
     players.push({
-      p: shot.foot,
+      p: me,
       f: 1,
       fill: "#ffffff",
       edge: "#27405a",
       joint: "#b4c2d0",
     });
-  if (ok(shot.opponent))
+  if (them)
     players.push({
-      p: shot.opponent,
+      p: them,
       f: -1,
       fill: "#17255a",
       edge: "#0a1232",
@@ -56,10 +78,10 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
         raw(a * (HX + M), b * (HY + M), 0),
         raw(a * (HX + 0.1), 0, 1.65),
       );
-      players.forEach((pl) =>
+      spots.forEach((q) =>
         fit.push(
-          raw(pl.p[0] + a * 0.7, pl.p[1] + b * 0.7, 0),
-          raw(pl.p[0] + a * 0.7, pl.p[1] + b * 0.7, 2.8),
+          raw(q[0] + a * 0.7, q[1] + b * 0.7, 0),
+          raw(q[0] + a * 0.7, q[1] + b * 0.7, 2.8),
         ),
       );
     }
@@ -191,7 +213,18 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
   ctx.stroke();
   ctx.lineCap = "round";
 
-  // --- 궤적 바닥 요소: 그림자, 예상 착지 동심원 ---
+  // --- 목표 영역: 상대 엔드라인 안쪽 ---
+  if (Number.isFinite(shot.targetX)) {
+    const tx = shot.targetX,
+      ty = 6.32,
+      area = disc(tx, ty, 0.36, 0);
+    fillPoly(area, "rgba(200,255,46,0.16)");
+    strokeLine(area.concat([area[0]]), "rgba(4,40,38,0.35)", Math.max(2, 0.03 * S));
+    strokeLine(area.concat([area[0]]), "rgba(200,255,46,0.85)", Math.max(1.2, 0.018 * S), [4, 3]);
+    fillPoly(disc(tx, ty, 0.1, 0), "rgba(200,255,46,0.55)");
+  }
+
+  // --- 궤적 바닥 요소: 그림자, 예상 착지 동심원(리턴이면 생략) ---
   const end = fl ? path[path.length - 1] : null;
   if (fl) {
     strokeLine(
@@ -199,6 +232,8 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
       "rgba(2,40,38,0.28)",
       Math.max(1.5, 0.035 * S),
     );
+  }
+  if (fl && !returned) {
     const pulse = 0.5 + 0.5 * Math.sin(time * 5);
     [0.64, 0.43, 0.22].forEach((r, i) => {
       const ring = disc(end[0], end[1], r + (i ? 0 : 0.06 * pulse), 0);
@@ -272,8 +307,14 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
       k = P(px, py, 0.9)[2];
     fillPoly(disc(px, py, 0.42, 0), "rgba(3,32,30,0.28)");
     // Missing body data is represented only by a position marker.
+    // 3D 골격은 측정된 시간 구간(타점 근처)에서만, 나머지는 기본 자세.
     const samples = pl.f === 1 ? shot.body : null;
-    if (!samples?.length) {
+    const now = shot.t + time;
+    if (
+      !samples?.length ||
+      now < samples[0][0] - 0.02 ||
+      now > samples[samples.length - 1][0] + 0.02
+    ) {
       const head = P(px, py, 1.62);
       const shoulders = P(px, py, 1.32),
         hips = P(px, py, 0.91);
@@ -285,7 +326,6 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
         strokeLine([hips, P(px + side * 0.27, py, 0.06)], pl.edge, k * 0.12);
       return;
     }
-    const now = shot.t + time;
     const after = samples.findIndex(([t]) => t >= now);
     const next = after < 0 ? samples.length - 1 : after;
     const [ta, a] = samples[Math.max(0, next - 1)],
@@ -383,23 +423,41 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
     ctx.fillText(text, x + 19, y + h / 2 + 0.5);
   };
 
-  // --- 궤적 공중 요소: 관측(노랑 실선) / 예상(오렌지 점선) / 셔틀 / 라벨 ---
+  // --- 궤적 공중 요소: 관측(노랑 실선) / 보간·예측(오렌지 점선) / 셔틀 / 라벨 ---
   if (fl) {
     const pts = path.map((q) => P(q[0], q[1], q[2] || 0)),
       n = pts.length;
     const io = clamp(Math.round((+fl.observed || 0) / DT), 0, n - 1),
       lw = Math.max(2.4, 0.05 * S);
-    if (io < n - 1) {
-      strokeLine(pts.slice(io), "rgba(90,36,0,0.3)", lw + 1.6, [
-        lw * 2.6,
-        lw * 2.2,
-      ]);
-      strokeLine(pts.slice(io), "#ff7a1a", lw, [lw * 2.6, lw * 2.2]);
+    // dots가 있으면 관측 시각 0.055초 이내만 실선, 없으면 이전처럼 observed까지 실선.
+    const times = Array.isArray(fl.dots)
+      ? fl.dots.filter((d) => Array.isArray(d) && isFinite(d[0])).map((d) => +d[0])
+      : null;
+    const seen = path.map((_, i) =>
+      times ? times.some((t) => Math.abs(t - i * DT) <= 0.055) : i <= io,
+    );
+    const runs = [];
+    for (let i = 0; i < n - 1; i++) {
+      const solid = seen[i] && seen[i + 1],
+        last = runs[runs.length - 1];
+      if (last && last.solid === solid) last.to = i + 1;
+      else runs.push({ solid, from: i, to: i + 1 });
     }
-    if (io > 0) {
-      strokeLine(pts.slice(0, io + 1), "#7a5200", lw + 3);
-      strokeLine(pts.slice(0, io + 1), "#ffe53b", lw + 0.4);
-    }
+    const dash = [lw * 2.6, lw * 2.2];
+    runs
+      .filter((r) => !r.solid)
+      .forEach((r) => {
+        const seg = pts.slice(r.from, r.to + 1);
+        strokeLine(seg, "rgba(90,36,0,0.3)", lw + 1.6, dash);
+        strokeLine(seg, "#ff7a1a", lw, dash);
+      });
+    runs
+      .filter((r) => r.solid)
+      .forEach((r) => {
+        const seg = pts.slice(r.from, r.to + 1);
+        strokeLine(seg, "#7a5200", lw + 3);
+        strokeLine(seg, "#ffe53b", lw + 0.4);
+      });
     dot(pts[0], lw * 1.5 + 1.5, "#7a5200");
     dot(pts[0], lw * 1.5, "#ffe53b");
     const fi = clamp(time / DT, 0, n - 1),
@@ -423,7 +481,17 @@ function drawCourt(ctx, W, H, shot, time, yaw) {
     ctx.lineWidth = Math.max(1.6, sr * 0.32);
     ctx.stroke();
     label(pts[0], "타구", "#ffe53b", -1);
-    label(P(end[0], end[1], 0), "예상", "#ff7a1a", 1);
+    if (returned) {
+      // 상대가 되받아 친 공중 지점. 바닥 착지로 보이지 않게 수직 보조선만 둔다.
+      const rp = pts[n - 1];
+      strokeLine([P(end[0], end[1], 0), rp], "rgba(255,255,255,0.55)", 1, [3, 3]);
+      ctx.beginPath();
+      ctx.arc(rp[0], rp[1], lw * 1.6, 0, TAU);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(1.4, lw * 0.5);
+      ctx.stroke();
+      label(rp, "리턴", "#ff7a1a", -1);
+    } else label(P(end[0], end[1], 0), "예상", "#ff7a1a", 1);
   }
   ctx.restore();
 }

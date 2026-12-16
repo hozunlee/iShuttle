@@ -61,6 +61,9 @@ $("file").onchange = async (e) => {
     ).json();
     $("recalibrate").hidden = true;
     pending = info.key;
+    autoCorners = info.corners;
+    $("mode").value = autoCorners ? "floor" : "net";
+    resetMarks();
     filename = file.name;
     const preview = $("preview");
     preview.src = "/video/" + pending;
@@ -82,12 +85,33 @@ $("recalibrate").onclick = () => {
   $("setup").showModal();
   drawMarks();
 };
-let marks = [
-  [0.204, 0.66],
-  [0.738, 0.66],
-  [0.47, 0.46],
-  [0.47, 0.715],
-];
+let autoCorners, marks, download;
+function resetMarks() {
+  const floor = $("mode").value === "floor";
+  $("markHint").textContent = floor
+    ? (autoCorners ? "바닥 선을 찾았습니다. " : "직접 맞춰 주세요. ") +
+      "복식 코트 먼 쪽 왼쪽 ①·오른쪽 ②, 가까운 왼쪽 ③·오른쪽 ④로 점을 옮기세요."
+    : "양쪽 기둥 바닥 ① ②, 기둥 쪽 네트 윗선 ③, 내 쪽 앞 서비스선 ④에 맞추세요.";
+  marks = floor
+    ? structuredClone(
+        autoCorners || [
+          [0.34, 0.38],
+          [0.66, 0.38],
+          [0.23, 0.92],
+          [0.77, 0.92],
+        ],
+      )
+    : [
+        [0.204, 0.66],
+        [0.738, 0.66],
+        [0.47, 0.46],
+        [0.47, 0.715],
+      ];
+}
+$("mode").onchange = () => {
+  resetMarks();
+  drawMarks();
+};
 function surface(canvas) {
   const w = canvas.clientWidth,
     h = canvas.clientHeight,
@@ -112,10 +136,23 @@ function drawMarks() {
   c.beginPath();
   c.moveTo(...p[0]);
   c.lineTo(...p[1]);
-  c.moveTo(p[0][0], p[2][1]);
-  c.lineTo(p[1][0], p[2][1]);
-  c.moveTo(0, p[3][1]);
-  c.lineTo(w, p[3][1]);
+  if ($("mode").value === "floor") {
+    c.lineTo(...p[3]);
+    c.lineTo(...p[2]);
+    c.closePath();
+    const ratio = (p[3][0] - p[2][0]) / Math.max(1, p[1][0] - p[0][0]);
+    for (const d of [0.76, 4.72, 6.7, 8.68, 12.64]) {
+      const t = d / (d + (13.4 - d) * ratio);
+      const point = (i) => p[i].map((v, j) => v + (p[i + 2][j] - v) * t);
+      c.moveTo(...point(0));
+      c.lineTo(...point(1));
+    }
+  } else {
+    c.moveTo(p[0][0], p[2][1]);
+    c.lineTo(p[1][0], p[2][1]);
+    c.moveTo(0, p[3][1]);
+    c.lineTo(w, p[3][1]);
+  }
   c.stroke();
   p.forEach(([x, y], i) => {
     c.fillStyle = "#112d32";
@@ -159,6 +196,8 @@ $("go").onclick = async () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         marks,
+        corners: $("mode").value === "floor",
+        target: +$("target").value,
         lane: $("lane").value,
         side: +$("hand").value,
       }),
@@ -195,6 +234,8 @@ $("go").onclick = async () => {
   }
 };
 function load(id, result, name) {
+  if (download) URL.revokeObjectURL(download);
+  download = null;
   key = id;
   data = result;
   $("badge").textContent = id === "demo" ? "예시" : "내 영상";
@@ -235,45 +276,63 @@ function load(id, result, name) {
   video.onloadedmetadata = () => {
     video.playbackRate = 0.5;
     $("speed").textContent = "0.5×";
-    choose(data.best ?? 0);
+    choose(data.reel);
+    if (id !== "demo") exportReel();
   };
 }
 function insight(s) {
-  const best = data.shots[data.best];
-  if (best && s !== best && best.angle != null && s.angle != null) {
-    const diff = s.angle - best.angle,
-      wrist = s.lift - best.lift;
-    return (
-      (s.flight
-        ? "예상 최고점 " + s.flight.peak.toFixed(1) + "m. "
-        : "셔틀 추적 부족. ") +
-      "베스트 대비 팔꿈치 각도 " +
-      (diff > 0 ? "+" : "") +
-      diff +
-      "°, 손목 높이 " +
-      (wrist > 0 ? "+" : "") +
-      wrist.toFixed(2) +
-      "배(몸통 기준)."
-    );
-  }
-  if (!s.flight)
-    return "초기 궤적이 불확실해 채점을 보류했습니다. 준비와 타점에서 손목 높이를 비교해 보세요.";
-  const end = s.flight.path.at(-1);
-  const hint =
-    s.kind === "아웃 예상"
-      ? "코트 밖으로 예측됐습니다. 원본에서 방향을 확인하세요."
-      : s.flight.peak < 4.5
-        ? "다음에는 더 높은 궤적을 목표로 해 보세요."
-        : end[1] < 5
-          ? "높이는 확보했습니다. 다음 목표는 상대 코트 뒤쪽입니다."
-          : "높고 깊은 타구입니다. 준비 자세부터 다시 확인해 보세요.";
-  return (
-    "예상 최고점 " +
-    s.flight.peak.toFixed(1) +
-    "m · 네트 너머 " +
+  const f = s.flight;
+  if (!f) return "다음에는 선수 발부터 라켓 위 공간까지 한 화면에 담아 보세요.";
+  if (s.kind === "전위 타구")
+    return "내 쪽 앞 서비스선 뒤에서 친 타구로 다시 확인하세요.";
+  const end = f.path.at(-1);
+  const offset = end[0] - s.targetX;
+  const zone = s.targetX < 0 ? "왼쪽" : s.targetX > 0 ? "오른쪽" : "중앙";
+  const facts =
+    (f.returned ? "리턴 깊이 " : "예상 착지 ") +
     end[1].toFixed(1) +
-    "m　" +
-    hint
+    "m · 최고 " +
+    f.peak.toFixed(1) +
+    "m · 발사각 " +
+    f.launch +
+    "° · " +
+    zone +
+    " 엔드라인 " +
+    (s.targetAngle == null
+      ? "현재 속도·탐색 각도에서 도달 불가"
+      : "목표각 " + s.targetAngle + "°");
+  let hint = "같은 코스로 한 번 더 보내 보세요.";
+  if (s.kind === "아웃 예상") hint = "다음에는 선 안쪽을 겨냥하세요.";
+  else if (end[1] < 5.94) hint = "다음 목표는 상대 뒤쪽 서비스선 너머예요.";
+  else if (Math.abs(offset) > 0.5)
+    hint =
+      "목표보다 " +
+      (offset < 0 ? "왼쪽 " : "오른쪽 ") +
+      Math.abs(offset).toFixed(1) +
+      "m로 갔어요.";
+  else if (f.peak < 4.5) hint = "이번에는 더 높게 보내 보세요.";
+  if (s.contact.includes("머리 뒤"))
+    hint = "준비 장면에서 셔틀 뒤에 먼저 자리 잡았는지 확인해 보세요.";
+  return hint + '<span class="facts">' + facts + "</span>";
+}
+function sensitivity(shot) {
+  if (!shot.targetSensitivity?.length) return "";
+  const cells = shot.targetSensitivity
+    .map(
+      (a, i) =>
+        "<div><small>" +
+        ["5% 느리게", "추정 초속", "5% 빠르게"][i] +
+        "</small><b>" +
+        (a == null ? "해 없음" : a + "°") +
+        "</b></div>",
+    )
+    .join("");
+  return (
+    '<details class="angles"><summary>속도가 바뀌면 목표각은?</summary><div class="numbers">' +
+    cells +
+    "</div><p>추정 초속 " +
+    shot.flight.speed.toFixed(1) +
+    "m/s에서 속도만 바꾼 계산입니다. 라켓 각도나 내 폼의 정답은 아닙니다. 해 없음은 12° 이상 76° 미만에서 네트를 넘고 목표에 닿는 높은 경로를 찾지 못했다는 뜻입니다.</p></details>"
   );
 }
 function choose(i) {
@@ -297,12 +356,41 @@ function choose(i) {
     "</small>" +
     shot.kind +
     (shot.flight && shot.kind !== "아웃 예상" ? " 추정" : "") +
-    "</h2><p>" +
+    " · " +
+    shot.contact +
+    "</h2><p class='plain'>" +
+    plainContact(shot) +
+    " <strong>" +
+    plainResult(shot) +
+    "</strong></p><p>" +
     insight(shot) +
-    '</p></div><div class="actions"><a id="clip"><button>구간 저장</button></a><button class="primary" id="reel">↓　릴스 MP4 만들기</button></div>';
+    (shot.flight?.points
+      ? "<small>깊이 " +
+        shot.flight.points.depth +
+        "/50　높이 " +
+        shot.flight.points.height +
+        "/30　코스 " +
+        shot.flight.points.aim +
+        "/20</small>"
+      : "") +
+    "</p>" +
+    sensitivity(shot) +
+    '</div><div class="actions"><a id="clip">원본 구간</a><button class="primary" id="reel"></button></div>';
   $("clip").href = "/clip/" + key + "/" + index;
-  $("reel").onclick = exportReel;
+  updateReel();
   seek(shot.t);
+}
+function updateReel() {
+  $("reel").textContent =
+    (data.best == null ? "자세 복기" : "베스트 #" + num(data.best)) +
+    (download ? " MP4 저장" : " 릴스 만들기");
+  $("reel").onclick = () => (download ? saveReel() : exportReel(true));
+}
+function saveReel() {
+  const a = document.createElement("a");
+  a.href = download;
+  a.download = "iShuttle-reality-" + num(data.reel) + ".mp4";
+  a.click();
 }
 function seek(t) {
   video.pause();
@@ -310,7 +398,7 @@ function seek(t) {
   paint();
 }
 function toggle() {
-  if (!shot) return;
+  if (!shot || !video.videoWidth) return;
   if (!video.paused) return video.pause();
   if (
     video.currentTime >= shot.end - 0.04 ||
@@ -438,7 +526,7 @@ function skeleton(c, w, h, coords, now) {
   }
 }
 function paint() {
-  if (!shot) return;
+  if (!shot || !video.videoWidth) return;
   const t = video.currentTime,
     dt = t - shot.t;
   drawCourt(...surface(court), shot, dt, yaw);
@@ -456,9 +544,10 @@ function paint() {
     valid = Math.abs(at - t) < 0.09;
   if (valid && bones) skeleton(...canvas, coords, dt);
   const a = valid ? info : null;
+  $("armNote").textContent = armText(a);
   $("numbers").innerHTML = [
     ["팔꿈치 각도", a?.angle, "°"],
-    ["손목 높이", a?.lift, "배"],
+    ["어깨 대비 손목", a?.lift, "배"],
     ["몸통 기울기", a?.lean, "°"],
   ]
     .map(
@@ -490,11 +579,14 @@ video.onpause = () => {
   $("play").setAttribute("aria-label", "재생");
 };
 video.onseeked = paint;
+$("armDetail").ontoggle = paint;
 window.onresize = () => {
   paint();
   if ($("setup").open) drawMarks();
 };
-async function exportReel() {
+async function exportReel(save = false) {
+  const index = data.reel,
+    shot = data.shots[index];
   video.pause();
   try {
     const frame = document.createElement("canvas");
@@ -530,13 +622,9 @@ async function exportReel() {
       method: "POST",
       body: new Blob(images, { type: "application/octet-stream" }),
     });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(await res.blob());
-    a.download = "iShuttle-reality-" + num(index) + ".mp4";
-    document.body.append(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    download = URL.createObjectURL(await res.blob());
+    updateReel();
+    if (save) saveReel();
     $("busy").close();
   } catch (e) {
     fail(e);

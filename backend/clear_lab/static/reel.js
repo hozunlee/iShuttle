@@ -1,3 +1,44 @@
+function plainContact(s) {
+  if (s.contact?.includes("머리 뒤")) return "셔틀이 머리 뒤로 밀린 듯해요.";
+  if (s.contact?.includes("머리 앞"))
+    return "머리 앞에서 맞아 밀리지 않은 듯해요.";
+  if (s.contact?.includes("머리 위"))
+    return "머리 위에서 맞아 밀리지 않은 듯해요.";
+  return "머리 뒤에서 맞았는지는 확인하기 어려워요.";
+}
+function plainResult(s) {
+  const f = s.flight;
+  if (!f) return "팔은 보이지만 셔틀을 놓쳤어요.";
+  if (s.kind === "전위 타구") return "앞에서 친 공이라 순위에서 뺐어요.";
+  if (s.kind === "아웃 예상") return "코트 밖으로 나갈 듯해요.";
+  if (s.kind === "드리븐 클리어") return "높이 뜨지 않고 낮게 갔어요.";
+  if (f.path.at(-1)[1] < 5.94) return "뒤쪽 서비스선에 못 미쳤어요.";
+  if (s.kind !== "하이클리어") return "깊게 갔지만 높이가 아쉬워요.";
+  if (Math.abs(f.path.at(-1)[0] - s.targetX) > 0.5)
+    return "깊이는 좋지만 코스가 빗나갔어요.";
+  return "원하는 쪽 후방까지 잘 보냈어요.";
+}
+function armText(a) {
+  if (!a) return "이 장면에서는 팔이 가려졌어요.";
+  const elbow =
+    a.angle == null
+      ? "팔꿈치가 가려졌어요."
+      : a.angle === 180
+        ? "팔이 일자로 보여요."
+        : "팔꿈치는 일자에서 " + (180 - a.angle) + "° 굽어 보여요.";
+  const ratio = Math.abs(a.lift);
+  const length =
+    ratio >= 0.95 && ratio < 1.05
+      ? "몸통 한 길이"
+      : "몸통 길이의 " + ratio.toFixed(1) + "배";
+  return (
+    elbow +
+    " 손목은 " +
+    (ratio < 0.05
+      ? "어깨 높이에 있어요."
+      : "어깨보다 " + length + (a.lift > 0 ? " 위" : " 아래") + "에 있어요.")
+  );
+}
 function drawReel(c, shot, index, rel, progress, yaw) {
   const W = 720,
     H = 876,
@@ -8,7 +49,8 @@ function drawReel(c, shot, index, rel, progress, yaw) {
     LIME = "#C8FF2E",
     INK = "#04141A",
     WHITE = "#FFFFFF",
-    SUB = "#A9C9CE";
+    SUB = "#A9C9CE",
+    ORANGE = "#FF9A4D";
   const REVEAL = 0.95,
     num = Number.isFinite;
   const clamp = (v) => Math.max(0, Math.min(1, v));
@@ -16,6 +58,13 @@ function drawReel(c, shot, index, rel, progress, yaw) {
   const flight = shot.flight || null,
     hit = rel >= 0,
     shown = rel >= REVEAL;
+  const contact = shot.contact || "타점 판정 보류";
+  // "안 밀림"에도 "밀림"이 들어 있어 먼저 구분한다.
+  const contactColor = contact.includes("안 밀림")
+    ? LIME
+    : contact.includes("밀림")
+      ? ORANGE
+      : WHITE;
   const text = (
     s,
     x,
@@ -89,8 +138,10 @@ function drawReel(c, shot, index, rel, progress, yaw) {
     shown
       ? flight
         ? shot.kind + (shot.kind === "아웃 예상" ? "" : " 추정")
-        : "판정 보류"
-      : "iShuttle",
+        : "자세 복기"
+      : hit
+        ? "첫 판정"
+        : "타점 판독 중",
     L + 152,
     51,
     28,
@@ -103,23 +154,13 @@ function drawReel(c, shot, index, rel, progress, yaw) {
 
   const peak = flight?.peak,
     depth = flight?.path?.at(-1)?.[1];
-  const estimate = [
-    num(depth) && `깊이 ${depth.toFixed(1)}m`,
-    num(peak) && `최고 ${peak.toFixed(1)}m`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const titles = flight
-    ? [
-        "이 셔틀, 어디까지 갈까?",
-        "셔틀이 그린 예상 경로",
-        estimate ? `예상 ${estimate}` : "예상값 보류",
-      ]
-    : [
-        "이 타구, 팔 자세는 어떨까?",
-        "타점 순간, 팔을 보자",
-        "팔 자세 측정 결과",
-      ];
+  const depthLabel =
+    flight?.returned === true
+      ? "리턴 깊이"
+      : flight?.returned === false
+        ? "예상 착지"
+        : "추정 깊이";
+  const titles = ["이 타점, 밀렸을까?", plainContact(shot), plainResult(shot)];
   const phase = shown ? 2 : hit ? 1 : 0;
   const enter = phase === 0 ? 1 : ease((rel - (shown ? REVEAL : 0)) / 0.2);
   c.globalAlpha = enter;
@@ -128,7 +169,7 @@ function drawReel(c, shot, index, rel, progress, yaw) {
     L + (1 - enter) * 24,
     108,
     46,
-    shown ? LIME : WHITE,
+    phase === 1 ? contactColor : shown && num(depth) ? LIME : WHITE,
     900,
     "left",
     SW - 24,
@@ -169,22 +210,39 @@ function drawReel(c, shot, index, rel, progress, yaw) {
     c.restore();
   }
   text(
-    flight ? "점선 = 예상" : "궤적 추정 보류",
+    flight ? "보간·예측" : "셔틀 추적 부족",
     flight ? L + 66 : L,
     529,
     23,
     WHITE,
     700,
     "left",
-    190,
+    200,
   );
-  text("손목 높이는 몸통 길이 기준", R, 529, 23, SUB, 600, "right", 310);
+  if (shown) text(contact, R, 529, 25, contactColor, 800, "right", 310);
 
-  const cards = [
-    ["팔꿈치 각도", num(shot.angle) ? `${Math.round(shot.angle)}°` : "—"],
-    ["손목 높이", num(shot.lift) ? `${shot.lift.toFixed(2)}배` : "—"],
-    ["점수", num(shot.score) ? `${Math.round(shot.score)}점` : "—"],
-  ];
+  const cards = !flight
+    ? [
+        [
+          "팔꿈치 굽힘",
+          num(shot.angle) ? 180 - Math.round(shot.angle) + "°" : "—",
+        ],
+        [
+          "손목 위치",
+          num(shot.lift) ? (shot.lift > 0.05 ? "어깨 위" : "어깨 부근") : "—",
+        ],
+        ["몸통 기울기", num(shot.lean) ? Math.round(shot.lean) + "°" : "—"],
+      ]
+    : [
+        ["발사각", num(flight?.launch) ? `${Math.round(flight.launch)}°` : "—"],
+        [
+          "목표각",
+          num(shot.targetAngle)
+            ? `${Math.round(shot.targetAngle)}°`
+            : "도달 불가",
+        ],
+        ["클리어 점수", num(shot.score) ? `${Math.round(shot.score)}점` : "—"],
+      ];
   const cw = (SW - 24) / 3;
   cards.forEach(([label, value], i) => {
     const x = L + i * (cw + 12),
@@ -214,6 +272,23 @@ function drawReel(c, shot, index, rel, progress, yaw) {
       c.fillRect(x + 18, y + 95, (cw - 36) * clamp(shot.score / 100) * k, 5);
     }
   });
+  if (shown)
+    text(
+      !flight
+        ? "라켓과 천장이 함께 보이도록 촬영하세요."
+        : [
+            `팔꿈치 ${num(shot.angle) ? `${Math.round(shot.angle)}°` : "—"}`,
+            num(depth) && `${depthLabel} ${depth.toFixed(1)}m`,
+            num(peak) && `최고 ${peak.toFixed(1)}m`,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+      L,
+      685,
+      25,
+      WHITE,
+      700,
+    );
   text("iShuttle   /   REALITY VIEW", L, 715, 24, SUB, 800);
   c.restore();
 }

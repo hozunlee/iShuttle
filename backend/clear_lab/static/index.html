@@ -51,7 +51,9 @@
         </div>
         <div class="court">
           <canvas id="court" aria-label="드래그로 회전하는 3D 코트"></canvas>
-          <div class="legend"><span>초반 추정</span><span>예상 경로</span></div>
+          <div class="legend">
+            <span>관측 기반</span><span>보간 · 예측</span>
+          </div>
           <span class="rotate">↔ 드래그로 회전</span>
         </div>
         <div id="controls">
@@ -76,7 +78,18 @@
           <video id="video" playsinline muted preload="auto"></video
           ><canvas id="overlay"></canvas>
         </div>
-        <div class="numbers" id="numbers"></div>
+        <div class="readout">
+          <p id="armNote"></p>
+          <details id="armDetail">
+            <summary>팔꿈치와 손목 수치 보기</summary>
+            <div class="numbers" id="numbers"></div>
+            <p>
+              몸통 길이는 양쪽 어깨 중심에서 골반 중심까지입니다. 손목과 라켓 쪽
+              어깨의 높이 차이를 이 길이로 나눕니다. 이 수치로 정상 여부나
+              밀림을 판단하지 않습니다.
+            </p>
+          </details>
+        </div>
         <div class="phase">
           <button data-at="-.27">준비</button
           ><button data-at="0">타점 추정</button
@@ -112,27 +125,41 @@
       스매시가 포함될 수 있습니다. 팔꿈치는 화면에 투영된 각도이고, 손목 높이는
       어깨에서 손목까지의 수직 거리를 몸통 길이로 나눈 값입니다. 노란 잔상은
       손목 이동입니다. 손목 회전과 부상 위험은 판정하지 않습니다. 코트의 흰색
-      골격은 타점 전후 약 0.55초 동안의 자세를 추정합니다. 구간 밖에서는 가장
-      가까운 자세를 유지하며, 골격이 없으면 위치만 표시합니다.
+      골격은 타점 전후 약 0.55초 동안의 자세를 추정합니다. 구간 밖이나 골격이
+      없으면 위치만 표시합니다.
     </p>
     <p>
-      초반 최대 0.65초의 밝은 이동점에 물리 모델을 맞춥니다. 상대가 치지 않았을
-      때의 경로를 예측하며, 타점 직후 0.2초 안에 셔틀을 못 찾거나 추정이
-      불안정하면 채점을 보류합니다.
+      셔틀의 이동과 상대 리턴을 함께 봅니다. 리턴 깊이는 네트에서 상대가 받아친
+      지점까지의 거리입니다. 타점은 손목과 셔틀이 모두 머리 뒤로 추정될 때
+      밀림으로 표시합니다. 가려지거나 두 결과가 다르면 보류합니다.
     </p>
     <p>
-      코트 절반 이상 깊이에서 최고점 4.5m 이상은 하이클리어, 3.9m 이하는 드리븐
-      클리어로 가정합니다. 예상 높이와 깊이에 각각 50점씩 배점합니다. 복식
-      외곽선을 넘는 예상 타구는 깊이 0점입니다. 수치와 분류는 실험용입니다.
+      깊이 5.94m 이상과 최고점 4.5m 이상을 충족하면 하이클리어, 깊이 3.35m
+      이상과 최고점 3.9m 이하는 드리븐 후보입니다. 깊이 5.94m부터 50점, 최고점
+      6m부터 30점, 좌우 목표 오차 0.5m 이내는 20점입니다. 예상 아웃은 0점입니다.
+    </p>
+    <p>
+      목표각은 같은 초기 속도로 목표 쪽 엔드라인까지 보내는 높은 발사각입니다.
+      라켓 각도는 측정하지 않습니다. 단일 카메라의 실험값이므로 선심 판정에 쓰지
+      마세요.
+    </p>
+    <p>
+      하이클리어 중 한 타만 편집합니다. 없으면 채점된 복기 후보를 우선하고,
+      채점할 수 없으면 손목이 가장 높이 올라간 스윙으로 자세 복기 영상을
+      만듭니다.
     </p>
     <form method="dialog"><button class="primary">닫기</button></form>
   </dialog>
   <dialog id="setup">
-    <h2>촬영 위치 맞추기</h2>
-    <p>
-      점을 끌어 양쪽 기둥의 바닥 ① ②, 네트 윗선 ③, 내 쪽 앞 서비스선 ④에
-      맞추세요.
-    </p>
+    <h2>코트와 목표 확인</h2>
+    <label
+      >보정 방법
+      <select id="mode">
+        <option value="floor">코트 네 모서리</option>
+        <option value="net">기둥과 서비스선</option>
+      </select></label
+    >
+    <p id="markHint"></p>
     <div class="movie">
       <video id="preview" muted playsinline></video><canvas id="marks"></canvas>
     </div>
@@ -140,7 +167,7 @@
       <label
         >분석할 선수
         <select id="lane">
-          <option value="solo">앞에 혼자</option>
+          <option value="solo">가까운 선수</option>
           <option value="left">화면 왼쪽</option>
           <option value="right">화면 오른쪽</option>
         </select></label
@@ -152,7 +179,16 @@
           <option value="0">왼손</option>
         </select></label
       >
+      <label
+        >목표 엔드라인
+        <select id="target">
+          <option value="-2.35">왼쪽</option>
+          <option selected value="0">중앙</option>
+          <option value="2.35">오른쪽</option>
+        </select>
+      </label>
     </div>
+    <p>좌우가 반전된 영상에서는 화면 기준으로 라켓 손을 고르세요.</p>
     <p>MP4 · MOV / 최대 60초, 600MB. 서버가 실행 중인 컴퓨터에만 저장됩니다.</p>
     <div class="actions">
       <button id="cancel">취소</button
